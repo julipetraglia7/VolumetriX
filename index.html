@@ -1448,6 +1448,35 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
   width: 44px; height: 44px; font-size: 18px;
 }
 
+/* ===== Ganancia: quick-margins con 6 columnas ===== */
+#view-calc #quickMargins {
+  grid-template-columns: repeat(6, 1fr) !important;
+  gap: 6px;
+}
+#view-calc #quickMargins button {
+  padding: 8px 4px;
+  font-size: 11.5px;
+}
+#view-calc #quickMargins .mul { font-size: 13px; }
+#view-calc #quickMargins .lbl { font-size: 10px; }
+@media (max-width: 900px) {
+  #view-calc #quickMargins { grid-template-columns: repeat(3, 1fr) !important; }
+}
+@media (max-width: 500px) {
+  #view-calc #quickMargins { grid-template-columns: repeat(2, 1fr) !important; }
+}
+#view-calc #quickMargins button.active {
+  background: rgba(239,72,77,.18) !important;
+  border-color: var(--accent-red) !important;
+}
+#view-calc #quickMargins button.active .mul { color: #fca5a5 !important; }
+
+/* Resumen "Referencias" del multiplicador */
+#vxGananciaRefs summary::-webkit-details-marker { display:none; }
+#vxGananciaRefs[open] summary::before { content: '⌃ '; }
+#vxGananciaRefs:not([open]) summary::before { content: '⌵ '; }
+#vxGananciaRefs summary { user-select: none; }
+
 /* ===== Botones ± para ajuste rápido de stock en inventario ===== */
 .vx-stock-btn {
   border-radius: 6px !important;
@@ -6237,11 +6266,66 @@ compute();
     enhancePieces();
     enhanceExtras();
     enhancePrinterPicker();
+    enhanceGananciaCard();
     hideFilamentLegacyFields();
     hideProduccionSection();
     apply2ColLayout();
     // Re-hide filament legacy on piece re-render
     setTimeout(hideFilamentLegacyFields, 100);
+  }
+
+  // ============ Ganancia: multiplicadores extendidos + referencias ============
+  function enhanceGananciaCard(){
+    const qm = document.getElementById('quickMargins');
+    if (!qm || qm._vxEnhanced) return;
+    qm._vxEnhanced = true;
+
+    // Reemplazar los 4 botones legacy por 6 preset (2 / 2.5 / 3 / 3.5 / 4 / 5)
+    const currentMul = parseFloat(document.getElementById('multiplicadorGanancia')?.value) || 3;
+    const presets = [2, 2.5, 3, 3.5, 4, 5];
+    qm.innerHTML = presets.map(p => {
+      const label = { 2: 'Alto vol.', 2.5: 'Vol. medio', 3: 'Mayorista', 3.5: 'Intermedio', 4: 'Minorista', 5: 'Llaveros' }[p];
+      const active = Math.abs(currentMul - p) < 0.01;
+      return `<button data-mul="${p}" class="${active ? 'active' : ''}"><span class="mul">×${p}</span><span class="lbl">${label}</span></button>`;
+    }).join('');
+    // Grid: 6 columnas en desktop, 3 en tablet, 2 en móvil (CSS override abajo)
+    qm.style.gridTemplateColumns = 'repeat(6, 1fr)';
+
+    // Cambiar el label "Multiplicador" del input por "Personalizado" con hint
+    const input = document.getElementById('multiplicadorGanancia');
+    const field = input?.closest('.field');
+    if (field) {
+      const lbl = field.querySelector('label');
+      if (lbl) lbl.textContent = 'Personalizado';
+      if (!field.querySelector('.vx-mul-hint')) {
+        const hint = document.createElement('div');
+        hint.className = 'vx-mul-hint';
+        hint.style.cssText = 'font-size:11.5px; color:var(--text-faint); margin-top:-2px; margin-bottom:6px;';
+        hint.textContent = 'Si necesitás otro valor, ingresalo acá (ej: 2.8).';
+        field.insertBefore(hint, input);
+      }
+    }
+
+    // Agregar bloque "Referencias" (colapsable)
+    if (field && !document.getElementById('vxGananciaRefs')) {
+      const refs = document.createElement('details');
+      refs.id = 'vxGananciaRefs';
+      refs.style.cssText = 'margin-top:14px; border-top:1px solid var(--border); padding-top:12px;';
+      refs.innerHTML = `
+        <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--accent-pink); text-transform:uppercase; letter-spacing:.05em; list-style:none;">
+          Referencias
+        </summary>
+        <ul style="list-style:none; margin:10px 0 0; padding:0; display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--text-muted);">
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×2.0</b> → Alto volumen / descuento</li>
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×2.5</b> → Volumen medio</li>
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×3.0</b> → Mayorista</li>
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×3.5</b> → Intermedio</li>
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×4.0</b> → Minorista</li>
+          <li><b style="font-family:'JetBrains Mono',monospace; color:var(--text);">×5.0</b> → Llaveros / piezas chicas</li>
+        </ul>
+      `;
+      field.parentElement.appendChild(refs);
+    }
   }
   window.vxEnhanceCalc = enhanceCalcView;
 
