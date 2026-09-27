@@ -2487,6 +2487,15 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
         <button class="btn primary" id="btnInvAdd">+ Agregar</button>
       </div>
 
+      <!-- Notas rápidas del inventario (arriba de todo) -->
+      <div class="card" data-accent="yellow" style="border-left-color: var(--accent-yellow); margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <h2 style="margin:0;"><span class="ico" style="color:var(--accent-yellow);">📝</span>Notas rápidas</h2>
+          <button class="btn small primary" id="btnAddInvNote">+ Nueva nota</button>
+        </div>
+        <div id="invNotesList"></div>
+      </div>
+
       <!-- Tabs -->
       <div class="tab-bar" id="invTabs">
         <button class="tab-btn active" data-tab="materiales">Materiales</button>
@@ -2547,17 +2556,6 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
         <div id="invBody" style="padding:14px;"></div>
       </div>
 
-      <!-- Notas globales del inventario -->
-      <div class="card" data-accent="yellow" style="margin-top:16px; border-left-color: var(--accent-yellow);">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-          <h2 style="margin:0;"><span class="ico" style="color:var(--accent-yellow);">📝</span>Notas del inventario</h2>
-          <span id="invNotasSaved" style="font-size:11px; color:var(--text-faint);"></span>
-        </div>
-        <p style="font-size:12px; color:var(--text-muted); margin:0 0 8px;">
-          Anotá acá cosas como el peso de las bobinas vacías, tips, medidas, observaciones… todo lo que no encaja en un item específico.
-        </p>
-        <textarea class="input" id="invNotasArea" rows="6" placeholder="Ej: Bobina vacía Grilon3 = 220 g. Bobina vacía Voxelab = 205 g. La caja L entra hasta 3 llaveros. Etc." style="resize: vertical; font-family: inherit;"></textarea>
-      </div>
     </section>
 
     <!-- ============ PROVEEDORES ============ -->
@@ -3732,6 +3730,7 @@ compute();
     sales: [],
     expenses: [],
     presupuestos: [],
+    inventoryNotes: [],
     boards: [],   // {id, name, description, color, dueDate, columns:[{id,title,tasks:[{id,title,notes,createdAt}]}], createdAt}
     events: [],   // {id, fecha, title, color}
     settings: { saldoInicial: 0 },
@@ -4467,32 +4466,105 @@ compute();
     wireInventoryForm(it);
   }
   // ============ Ajuste manual de stock (movimientos) ============
-  // ============ Notas globales del inventario (auto-save con debounce) ============
-  let _invNotasTimer = null;
+  // ============ Notas rápidas del inventario (lista de tarjetas) ============
   function initInventarioNotas(){
-    const area = document.getElementById('invNotasArea');
-    if (!area || area._vxInit) return;
-    area._vxInit = true;
-    area.value = (store.settings && store.settings.inventoryNotes) || '';
-    area.addEventListener('input', () => {
-      const savedTag = document.getElementById('invNotasSaved');
-      if (savedTag) { savedTag.textContent = 'Guardando…'; savedTag.style.color = 'var(--text-faint)'; }
-      clearTimeout(_invNotasTimer);
-      _invNotasTimer = setTimeout(async () => {
-        if (!store.settings) store.settings = {};
-        store.settings.inventoryNotes = area.value;
+    if (!Array.isArray(store.inventoryNotes)) {
+      // Migración: si había un textarea único guardado antes, lo convertimos en una nota
+      const legacy = store.settings && store.settings.inventoryNotes;
+      store.inventoryNotes = [];
+      if (typeof legacy === 'string' && legacy.trim()) {
+        store.inventoryNotes.push({ id: uid(), name: 'Notas generales', body: legacy, createdAt: Date.now(), updatedAt: Date.now() });
+        store.settings.inventoryNotes = null;
         saveLocal();
-        if (window.cloudSync && window.cloudSync.isLoggedIn()) {
-          try { await window.cloudSync.saveDoc('settings', 'app', store.settings); } catch(e){}
-        }
-        if (savedTag) {
-          const now = new Date();
-          const hh = String(now.getHours()).padStart(2,'0'), mm = String(now.getMinutes()).padStart(2,'0');
-          savedTag.textContent = `✓ Guardado ${hh}:${mm}`;
-          savedTag.style.color = '#6ee7a7';
-        }
-      }, 600);
+      }
+    }
+    renderInvNotesList();
+    const btn = document.getElementById('btnAddInvNote');
+    if (btn && !btn._vxWired) {
+      btn._vxWired = true;
+      btn.onclick = () => openInvNoteModal(null);
+    }
+  }
+
+  function renderInvNotesList(){
+    const wrap = document.getElementById('invNotesList');
+    if (!wrap) return;
+    const notes = [...(store.inventoryNotes || [])].sort((a,b) => (b.updatedAt||b.createdAt||0) - (a.updatedAt||a.createdAt||0));
+    if (notes.length === 0) {
+      wrap.innerHTML = `<div style="text-align:center; padding:16px; color:var(--text-faint); font-size:12.5px;">
+        No hay notas todavía. Presioná <b>+ Nueva nota</b> para agregar la primera.<br>
+        Sirve para el peso de bobinas vacías, tips, medidas u observaciones que no encajan en un item.
+      </div>`;
+      return;
+    }
+    wrap.innerHTML = '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px;">' +
+      notes.map(n => {
+        const bodyPreview = (n.body || '').replace(/\n/g, ' ').slice(0, 120);
+        return `<div class="inv-note-card" data-note="${esc(n.id)}" style="background:var(--surface-2); border:1px solid var(--border); border-left:3px solid var(--accent-yellow); border-radius:10px; padding:12px 14px; cursor:pointer; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:6px;">
+            <b style="font-family:'Fredoka',sans-serif; font-size:13.5px; color:var(--text); word-break:break-word;">${esc(n.name || 'Sin título')}</b>
+            <button class="icon-btn danger" data-note-del="${esc(n.id)}" title="Eliminar" style="flex:none;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+          </div>
+          <div style="font-size:11.5px; color:var(--text-muted); line-height:1.4; min-height:2em;">${esc(bodyPreview)}${(n.body||'').length > 120 ? '…' : ''}</div>
+          <div style="font-size:10.5px; color:var(--text-faint); margin-top:auto;">Actualizada ${new Date(n.updatedAt||n.createdAt||Date.now()).toLocaleDateString('es-AR')}</div>
+        </div>`;
+      }).join('') + '</div>';
+    // Click para editar
+    wrap.querySelectorAll('.inv-note-card').forEach(c => c.onclick = e => {
+      if (e.target.closest('[data-note-del]')) return;
+      openInvNoteModal(c.dataset.note);
     });
+    wrap.querySelectorAll('[data-note-del]').forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      const id = e.currentTarget.dataset.noteDel;
+      if (!confirm('¿Eliminar esta nota?')) return;
+      store.inventoryNotes = (store.inventoryNotes || []).filter(x => x.id !== id);
+      saveLocal();
+      if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+        try { await window.cloudSync.deleteDoc('inventoryNotes', id); } catch(e){}
+      }
+      renderInvNotesList();
+      toast('Nota eliminada');
+    });
+  }
+
+  function openInvNoteModal(id){
+    const existing = id ? (store.inventoryNotes || []).find(x => x.id === id) : null;
+    const html = `<h3>${existing ? 'Editar nota' : 'Nueva nota'}</h3>
+      <div class="field"><label>Nombre *</label>
+        <input class="input" id="invNoteName" value="${esc(existing?.name || '')}" placeholder="Ej: Peso bobinas vacías">
+      </div>
+      <div class="field"><label>Contenido</label>
+        <textarea class="input" id="invNoteBody" rows="10" placeholder="Ej: Grilon3 = 220 g, Voxelab = 205 g, Winkle = 235 g…" style="resize:vertical; font-family:inherit;">${esc(existing?.body || '')}</textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close>Cancelar</button>
+        <button class="btn primary" id="invNoteSave">${existing ? 'Guardar cambios' : 'Crear nota'}</button>
+      </div>`;
+    openModal(html, true);
+    $('invNoteName').focus();
+    $('invNoteSave').onclick = async () => {
+      const name = $('invNoteName').value.trim();
+      if (!name) { toast('Poné un nombre a la nota'); return; }
+      const body = $('invNoteBody').value;
+      if (!Array.isArray(store.inventoryNotes)) store.inventoryNotes = [];
+      let note = existing;
+      if (note) {
+        note.name = name;
+        note.body = body;
+        note.updatedAt = Date.now();
+      } else {
+        note = { id: uid(), name, body, createdAt: Date.now(), updatedAt: Date.now() };
+        store.inventoryNotes.push(note);
+      }
+      saveLocal();
+      if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+        try { await window.cloudSync.saveDoc('inventoryNotes', note.id, note); } catch(e){}
+      }
+      closeModal();
+      renderInvNotesList();
+      toast(existing ? 'Nota actualizada ✓' : 'Nota creada ✓');
+    };
   }
 
   function openStockAdjustModal(id, presetTipo){
@@ -6824,7 +6896,7 @@ getRedirectResult(auth).catch(err => {
   if (el) el.onclick = doSignOut;
 });
 
-const COLLECTIONS = ['projects', 'inventory', 'printers', 'providers', 'sales', 'expenses', 'presupuestos', 'boards', 'events', 'settings'];
+const COLLECTIONS = ['projects', 'inventory', 'inventoryNotes', 'printers', 'providers', 'sales', 'expenses', 'presupuestos', 'boards', 'events', 'settings'];
 
 onAuthStateChanged(auth, async user => {
   currentUser = user;
