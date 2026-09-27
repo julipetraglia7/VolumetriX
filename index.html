@@ -2546,6 +2546,18 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
       <div class="card" style="padding:0; overflow:hidden;">
         <div id="invBody" style="padding:14px;"></div>
       </div>
+
+      <!-- Notas globales del inventario -->
+      <div class="card" data-accent="yellow" style="margin-top:16px; border-left-color: var(--accent-yellow);">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <h2 style="margin:0;"><span class="ico" style="color:var(--accent-yellow);">📝</span>Notas del inventario</h2>
+          <span id="invNotasSaved" style="font-size:11px; color:var(--text-faint);"></span>
+        </div>
+        <p style="font-size:12px; color:var(--text-muted); margin:0 0 8px;">
+          Anotá acá cosas como el peso de las bobinas vacías, tips, medidas, observaciones… todo lo que no encaja en un item específico.
+        </p>
+        <textarea class="input" id="invNotasArea" rows="6" placeholder="Ej: Bobina vacía Grilon3 = 220 g. Bobina vacía Voxelab = 205 g. La caja L entra hasta 3 llaveros. Etc." style="resize: vertical; font-family: inherit;"></textarea>
+      </div>
     </section>
 
     <!-- ============ PROVEEDORES ============ -->
@@ -4043,6 +4055,8 @@ compute();
     let migrated = false;
     store.inventory.forEach(x => { if (x.category === 'Resina') { x.category = 'Insumos'; migrated = true; } });
     if (migrated) saveLocal();
+    // Cargar notas del inventario en el textarea la primera vez
+    initInventarioNotas();
 
     // Stat tiles
     const filActivos = store.inventory.filter(x => x.category === 'Filamento').length;
@@ -4453,6 +4467,34 @@ compute();
     wireInventoryForm(it);
   }
   // ============ Ajuste manual de stock (movimientos) ============
+  // ============ Notas globales del inventario (auto-save con debounce) ============
+  let _invNotasTimer = null;
+  function initInventarioNotas(){
+    const area = document.getElementById('invNotasArea');
+    if (!area || area._vxInit) return;
+    area._vxInit = true;
+    area.value = (store.settings && store.settings.inventoryNotes) || '';
+    area.addEventListener('input', () => {
+      const savedTag = document.getElementById('invNotasSaved');
+      if (savedTag) { savedTag.textContent = 'Guardando…'; savedTag.style.color = 'var(--text-faint)'; }
+      clearTimeout(_invNotasTimer);
+      _invNotasTimer = setTimeout(async () => {
+        if (!store.settings) store.settings = {};
+        store.settings.inventoryNotes = area.value;
+        saveLocal();
+        if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+          try { await window.cloudSync.saveDoc('settings', 'app', store.settings); } catch(e){}
+        }
+        if (savedTag) {
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2,'0'), mm = String(now.getMinutes()).padStart(2,'0');
+          savedTag.textContent = `✓ Guardado ${hh}:${mm}`;
+          savedTag.style.color = '#6ee7a7';
+        }
+      }, 600);
+    });
+  }
+
   function openStockAdjustModal(id, presetTipo){
     const it = store.inventory.find(x => x.id === id);
     if (!it) return;
