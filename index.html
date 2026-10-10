@@ -1958,6 +1958,10 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
         <span class="ic"><svg viewBox="0 0 20 20" fill="none"><path d="M3 15.5 7.5 11l3 3 6-6.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 7h3.5v3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         Contabilidad
       </button>
+      <button class="nav-item" data-view="cola">
+        <span class="ic"><svg viewBox="0 0 20 20" fill="none"><path d="M4 3h12v4H4zM4 9h12v4H4zM4 15h12v2H4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="14.5" cy="5" r="1" fill="currentColor"/></svg></span>
+        Cola de impresión
+      </button>
       <button class="nav-item" data-view="organizacion">
         <span class="ic"><svg viewBox="0 0 20 20" fill="none"><rect x="3" y="3" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="3" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="11" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="11" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.6"/></svg></span>
         Organización
@@ -2654,6 +2658,26 @@ table.simple tr:hover td { background: rgba(255,255,255,.02); }
       </div>
 
       <div id="cntTabBody" style="margin-top:14px;"></div>
+    </section>
+
+    <!-- ============ COLA DE IMPRESIÓN ============ -->
+    <section class="view" id="view-cola">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Producción</div>
+          <h1>Cola de impresión</h1>
+          <div class="sub">Cargá órdenes pendientes con todas sus piezas e insumos. Marcá "+1" cada vez que termines de imprimir algo. El sistema te dice qué te falta.</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn primary" id="btnColaAdd">+ Nueva orden pendiente</button>
+        </div>
+      </div>
+      <div class="stat-grid" style="grid-template-columns:repeat(3,1fr);" id="colaStats">
+        <div class="stat-tile" data-a="yellow"><div class="top"><span class="label">Órdenes pendientes</span></div><span class="value" id="colaStatPend">0</span><span class="foot">En proceso</span></div>
+        <div class="stat-tile" data-a="magenta"><div class="top"><span class="label">Piezas por imprimir</span></div><span class="value" id="colaStatPiezas">0</span><span class="foot">Sumando todas las órdenes</span></div>
+        <div class="stat-tile" data-a="green"><div class="top"><span class="label">Órdenes completadas</span></div><span class="value" id="colaStatDone">0</span><span class="foot">Todo impreso</span></div>
+      </div>
+      <div id="colaBody"></div>
     </section>
 
     <!-- ============ ORGANIZACIÓN ============ -->
@@ -3731,6 +3755,7 @@ compute();
     expenses: [],
     presupuestos: [],
     inventoryNotes: [],
+    cola: [],
     boards: [],   // {id, name, description, color, dueDate, columns:[{id,title,tasks:[{id,title,notes,createdAt}]}], createdAt}
     events: [],   // {id, fecha, title, color}
     settings: { saldoInicial: 0 },
@@ -3835,6 +3860,7 @@ compute();
     if (name === 'proveedores') renderProveedores();
     if (name === 'contabilidad') renderContabilidad();
     if (name === 'organizacion') renderOrganizacion();
+    if (name === 'cola') renderCola();
     if (name === 'calc') { setTimeout(() => window.vxEnhanceCalc && window.vxEnhanceCalc(), 30); }
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -6478,6 +6504,270 @@ compute();
   }
   window.vxDeductInventoryFromProject = deductInventoryFromProject;
 
+  /* ================= COLA DE IMPRESIÓN ================= */
+  function colaItemsTotales(order) {
+    return (order.items || []).reduce((n, it) => n + (Number(it.cantidadTotal) || 0), 0);
+  }
+  function colaItemsImpresos(order) {
+    return (order.items || []).reduce((n, it) => n + Math.min(Number(it.impresos) || 0, Number(it.cantidadTotal) || 0), 0);
+  }
+  function colaIsCompleta(order) {
+    const items = order.items || [];
+    if (items.length === 0) return false;
+    return items.every(it => (Number(it.impresos) || 0) >= (Number(it.cantidadTotal) || 0));
+  }
+
+  function renderCola() {
+    if (!Array.isArray(store.cola)) store.cola = [];
+    const todas = [...store.cola];
+    const pendientes = todas.filter(o => !colaIsCompleta(o)).sort((a,b) => (b.createdAt||0) - (a.createdAt||0));
+    const completadas = todas.filter(o => colaIsCompleta(o)).sort((a,b) => (b.createdAt||0) - (a.createdAt||0));
+    const totalPorImprimir = pendientes.reduce((n, o) => n + (colaItemsTotales(o) - colaItemsImpresos(o)), 0);
+    $('colaStatPend').textContent = pendientes.length;
+    $('colaStatPiezas').textContent = totalPorImprimir;
+    $('colaStatDone').textContent = completadas.length;
+
+    const body = $('colaBody');
+    if (todas.length === 0) {
+      body.innerHTML = emptyStateHTML('Sin órdenes pendientes', 'Presioná "+ Nueva orden pendiente" para cargar la primera.', '🖨️');
+      return;
+    }
+
+    const renderOrder = (o, isDone) => {
+      const total = colaItemsTotales(o);
+      const impresos = colaItemsImpresos(o);
+      const pct = total > 0 ? Math.round(impresos / total * 100) : 0;
+      const itemsHTML = (o.items || []).map((it, idx) => {
+        const done = (Number(it.impresos) || 0) >= (Number(it.cantidadTotal) || 0);
+        return `<div class="cola-item" style="display:grid; grid-template-columns:28px 1fr auto auto auto auto; gap:10px; align-items:center; padding:8px 10px; background:${done ? 'rgba(74,222,128,.08)' : 'var(--surface-2)'}; border:1px solid var(--border); border-radius:8px; margin-bottom:6px;">
+          <span style="font-size:16px;">${it.tipo === 'insumo' ? '🧩' : '🖨️'}</span>
+          <div style="min-width:0;">
+            <div style="font-size:13px; color:var(--text); font-weight:600; ${done ? 'text-decoration:line-through; opacity:.6;' : ''}">${esc(it.nombre || 'Sin nombre')}</div>
+            ${it.notas ? `<div style="font-size:11px; color:var(--text-faint);">${esc(it.notas)}</div>` : ''}
+          </div>
+          <span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:${done ? '#6ee7a7' : 'var(--text-muted)'};">${it.impresos || 0} / ${it.cantidadTotal || 0}</span>
+          <button class="icon-btn" data-cola-inc="${esc(o.id)}|${idx}" title="+1" style="color:#6ee7a7; background:rgba(74,222,128,.1);" ${done ? 'disabled style="opacity:.3;"' : ''}>+1</button>
+          <button class="icon-btn" data-cola-dec="${esc(o.id)}|${idx}" title="-1" style="color:#fca5a5; background:rgba(239,68,68,.1);" ${(it.impresos||0) === 0 ? 'disabled style="opacity:.3;"' : ''}>-1</button>
+          <button class="icon-btn danger" data-cola-item-del="${esc(o.id)}|${idx}" title="Quitar item"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+        </div>`;
+      }).join('');
+
+      return `<div class="card" style="padding:14px 16px; margin-bottom:12px; border-left:4px solid ${isDone ? '#4ade80' : 'var(--accent-yellow)'};">
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:8px;">
+          <div style="min-width:0;">
+            <h3 style="margin:0; font-size:15px; color:var(--text); font-family:'Fredoka',sans-serif;">${esc(o.titulo || 'Orden sin título')}</h3>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
+              ${o.cliente ? esc(o.cliente) + ' · ' : ''}${o.numeroVenta ? '#' + o.numeroVenta + ' · ' : ''}${new Date(o.createdAt || Date.now()).toLocaleDateString('es-AR')}
+              ${isDone ? '<span style="color:#6ee7a7; margin-left:6px;">✓ Completada</span>' : ''}
+            </div>
+          </div>
+          <div style="display:flex; gap:4px;">
+            <button class="btn small" data-cola-add-item="${esc(o.id)}" title="Agregar item">+ Item</button>
+            <button class="icon-btn" data-cola-edit="${esc(o.id)}" title="Editar"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+            <button class="icon-btn danger" data-cola-del="${esc(o.id)}" title="Eliminar orden"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; font-size:12px; color:var(--text-muted); margin-bottom:10px;">
+          <span><b style="color:var(--text); font-family:'JetBrains Mono',monospace;">${impresos}</b> de <b style="color:var(--text); font-family:'JetBrains Mono',monospace;">${total}</b> piezas</span>
+          <div style="flex:1; height:6px; background:var(--surface-3); border-radius:999px; overflow:hidden;">
+            <div style="width:${pct}%; height:100%; background:${isDone ? '#4ade80' : 'linear-gradient(90deg, var(--accent-yellow), var(--accent-magenta))'};"></div>
+          </div>
+          <span style="font-family:'JetBrains Mono',monospace; font-weight:700; color:${isDone ? '#6ee7a7' : 'var(--accent-yellow)'};">${pct}%</span>
+        </div>
+        ${itemsHTML || '<div style="font-size:12px; color:var(--text-faint); padding:6px;">Sin items. Presioná "+ Item" para agregar piezas.</div>'}
+      </div>`;
+    };
+
+    let html = '';
+    if (pendientes.length > 0) {
+      html += '<div style="font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-faint); margin:14px 0 8px; font-weight:600;">⚡ Pendientes</div>';
+      html += pendientes.map(o => renderOrder(o, false)).join('');
+    }
+    if (completadas.length > 0) {
+      html += '<div style="font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-faint); margin:20px 0 8px; font-weight:600;">✓ Completadas</div>';
+      html += completadas.map(o => renderOrder(o, true)).join('');
+    }
+    body.innerHTML = html;
+
+    // Wire events
+    body.querySelectorAll('[data-cola-inc]').forEach(b => b.onclick = e => colaStep(e.currentTarget.dataset.colaInc, +1));
+    body.querySelectorAll('[data-cola-dec]').forEach(b => b.onclick = e => colaStep(e.currentTarget.dataset.colaDec, -1));
+    body.querySelectorAll('[data-cola-item-del]').forEach(b => b.onclick = e => colaDeleteItem(e.currentTarget.dataset.colaItemDel));
+    body.querySelectorAll('[data-cola-del]').forEach(b => b.onclick = e => colaDeleteOrder(e.currentTarget.dataset.colaDel));
+    body.querySelectorAll('[data-cola-edit]').forEach(b => b.onclick = e => openColaModal(e.currentTarget.dataset.colaEdit));
+    body.querySelectorAll('[data-cola-add-item]').forEach(b => b.onclick = e => openColaItemModal(e.currentTarget.dataset.colaAddItem));
+  }
+
+  async function colaSaveOrder(order) {
+    const idx = store.cola.findIndex(x => x.id === order.id);
+    if (idx > -1) store.cola[idx] = order; else store.cola.push(order);
+    saveLocal();
+    if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+      try { await window.cloudSync.saveDoc('cola', order.id, order); } catch(e){}
+    }
+  }
+
+  async function colaStep(key, delta) {
+    const [oid, idxStr] = key.split('|');
+    const order = store.cola.find(x => x.id === oid);
+    if (!order) return;
+    const item = order.items[+idxStr];
+    if (!item) return;
+    const next = Math.max(0, Math.min(Number(item.cantidadTotal) || 0, (Number(item.impresos) || 0) + delta));
+    item.impresos = next;
+    order.updatedAt = Date.now();
+    if (colaIsCompleta(order) && !order.completedAt) order.completedAt = Date.now();
+    if (!colaIsCompleta(order) && order.completedAt) order.completedAt = null;
+    await colaSaveOrder(order);
+    renderCola();
+    if (colaIsCompleta(order) && delta > 0) toast('🎉 Orden completada ✓');
+  }
+
+  async function colaDeleteItem(key) {
+    const [oid, idxStr] = key.split('|');
+    const order = store.cola.find(x => x.id === oid);
+    if (!order || !order.items) return;
+    if (!confirm('¿Quitar este item de la orden?')) return;
+    order.items.splice(+idxStr, 1);
+    await colaSaveOrder(order);
+    renderCola();
+  }
+
+  async function colaDeleteOrder(id) {
+    if (!confirm('¿Eliminar esta orden pendiente?')) return;
+    store.cola = store.cola.filter(x => x.id !== id);
+    saveLocal();
+    if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+      try { await window.cloudSync.deleteDoc('cola', id); } catch(e){}
+    }
+    renderCola();
+    toast('Orden eliminada');
+  }
+
+  function openColaModal(id) {
+    const existing = id ? store.cola.find(x => x.id === id) : null;
+    const projOpts = ['<option value="">— Sin proyecto —</option>'].concat(
+      store.projects.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`)
+    ).join('');
+    const html = `<h3>${existing ? 'Editar orden' : 'Nueva orden pendiente'}</h3>
+      <div class="field"><label>Título / Descripción *</label>
+        <input class="input" id="colaTitulo" value="${esc(existing?.titulo || '')}" placeholder="Ej: Pedido 3 panteras rosa">
+      </div>
+      <div class="field-row">
+        <div class="field"><label>N° de venta (opcional)</label><input class="input num" type="number" min="1" step="1" id="colaNumVenta" value="${existing?.numeroVenta || ''}" placeholder="Ej: 114"></div>
+        <div class="field"><label>Cliente (opcional)</label><input class="input" id="colaCliente" value="${esc(existing?.cliente || '')}" placeholder="Ej: Daiana Rey"></div>
+      </div>
+      ${existing ? '' : `<div class="field"><label>Cargar partes desde un proyecto (opcional)</label>
+        <select class="input" id="colaDesdeProyecto">${projOpts}</select>
+        <div class="hint" style="font-size:11px; color:var(--text-faint); margin-top:4px;">Si elegís un proyecto, se agregan sus piezas y materiales como items.</div>
+      </div>
+      <div class="field"><label>Multiplicador de cantidades</label><input class="input num" type="number" min="1" step="1" id="colaMultiplicador" value="1"><div class="hint" style="font-size:11px; color:var(--text-faint); margin-top:4px;">Si son 3 panteras, poné 3 — cada parte se multiplica.</div></div>`}
+      <div class="modal-actions">
+        <button class="btn ghost" data-close>Cancelar</button>
+        <button class="btn primary" id="colaSave">${existing ? 'Guardar cambios' : 'Crear orden'}</button>
+      </div>`;
+    openModal(html, true);
+    $('colaSave').onclick = async () => {
+      const titulo = $('colaTitulo').value.trim();
+      if (!titulo) { toast('Poné un título'); return; }
+      let order;
+      if (existing) {
+        existing.titulo = titulo;
+        existing.numeroVenta = parseInt($('colaNumVenta').value) || null;
+        existing.cliente = $('colaCliente').value.trim();
+        existing.updatedAt = Date.now();
+        order = existing;
+      } else {
+        order = {
+          id: uid(),
+          titulo,
+          numeroVenta: parseInt($('colaNumVenta').value) || null,
+          cliente: $('colaCliente').value.trim(),
+          items: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        // Si eligió proyecto, importar sus items
+        const projId = $('colaDesdeProyecto')?.value;
+        const mult = Math.max(1, parseInt($('colaMultiplicador')?.value) || 1);
+        if (projId) {
+          const p = store.projects.find(x => x.id === projId);
+          if (p) {
+            // Piezas del snapshot de la calc
+            const piezas = (p.snapshot && p.snapshot.pieces) || [];
+            piezas.forEach(piece => {
+              order.items.push({
+                nombre: piece.name || 'Pieza',
+                cantidadTotal: 1 * mult,
+                impresos: 0,
+                tipo: 'pieza',
+                notas: '',
+              });
+            });
+            // BOM: insumos y packaging (no filamentos — se consumen por pieza)
+            const bom = p.bom || {};
+            [].concat(bom.insumos || [], bom.packaging || []).forEach(b => {
+              const inv = store.inventory.find(x => x.id === (b.invId || b.inventoryId));
+              order.items.push({
+                nombre: inv ? inv.name : (b.name || 'Item'),
+                cantidadTotal: (Number(b.cantidad) || 1) * mult,
+                impresos: 0,
+                tipo: 'insumo',
+                notas: '',
+              });
+            });
+          }
+        }
+        store.cola.push(order);
+      }
+      saveLocal();
+      if (window.cloudSync && window.cloudSync.isLoggedIn()) {
+        try { await window.cloudSync.saveDoc('cola', order.id, order); } catch(e){}
+      }
+      closeModal();
+      renderCola();
+      toast(existing ? 'Orden actualizada ✓' : 'Orden creada ✓');
+    };
+  }
+
+  function openColaItemModal(orderId) {
+    const order = store.cola.find(x => x.id === orderId);
+    if (!order) return;
+    const html = `<h3>Agregar item a "${esc(order.titulo)}"</h3>
+      <div class="field"><label>Nombre del item *</label>
+        <input class="input" id="colaItemNombre" placeholder="Ej: Cuerpo pantera, Base de tulipa, LED RGB">
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Cantidad total *</label><input class="input num" type="number" min="1" step="1" id="colaItemCant" value="1"></div>
+        <div class="field"><label>Tipo</label>
+          <select class="input" id="colaItemTipo">
+            <option value="pieza" selected>🖨️ Pieza impresa</option>
+            <option value="insumo">🧩 Insumo / Packaging</option>
+          </select>
+        </div>
+      </div>
+      <div class="field"><label>Notas (opcional)</label><input class="input" id="colaItemNotas" placeholder="Ej: color rosa fluorescente"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close>Cancelar</button>
+        <button class="btn primary" id="colaItemSave">Agregar</button>
+      </div>`;
+    openModal(html);
+    $('colaItemNombre').focus();
+    $('colaItemSave').onclick = async () => {
+      const nombre = $('colaItemNombre').value.trim();
+      if (!nombre) { toast('Poné un nombre'); return; }
+      const cant = Math.max(1, parseInt($('colaItemCant').value) || 1);
+      order.items.push({ nombre, cantidadTotal: cant, impresos: 0, tipo: $('colaItemTipo').value, notas: $('colaItemNotas').value.trim() });
+      order.updatedAt = Date.now();
+      await colaSaveOrder(order);
+      closeModal();
+      renderCola();
+      toast('Item agregado ✓');
+    };
+  }
+
+  $('btnColaAdd').onclick = () => openColaModal(null);
+
   /* ================= ORGANIZACIÓN ================= */
   let calDate = new Date();
   let openBoardId = null;
@@ -6773,6 +7063,7 @@ compute();
     if (active.id === 'view-proveedores') renderProveedores();
     if (active.id === 'view-contabilidad') renderContabilidad();
     if (active.id === 'view-organizacion') renderOrganizacion();
+    if (active.id === 'view-cola') renderCola();
   };
 
   // Wire sidebar login buttons
@@ -6896,7 +7187,7 @@ getRedirectResult(auth).catch(err => {
   if (el) el.onclick = doSignOut;
 });
 
-const COLLECTIONS = ['projects', 'inventory', 'inventoryNotes', 'printers', 'providers', 'sales', 'expenses', 'presupuestos', 'boards', 'events', 'settings'];
+const COLLECTIONS = ['projects', 'inventory', 'inventoryNotes', 'printers', 'providers', 'sales', 'expenses', 'presupuestos', 'boards', 'events', 'cola', 'settings'];
 
 onAuthStateChanged(auth, async user => {
   currentUser = user;
